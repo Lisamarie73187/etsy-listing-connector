@@ -1,0 +1,4 @@
+ETSY_KEYSTRING=your-etsy-keystring
+ETSY_SHARED_SECRET=your-etsy-shared-secret
+APP_SECRET=any-random-string-32-or-more-characters
+PUBLIC_URL=http://localhost:8788

@@ -1,0 +1,25 @@
+{
+  "name": "etsy-listing-connector",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "vendor": "cp node_modules/pdfjs-dist/legacy/build/pdf.min.mjs node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs public/vendor/",
+    "dev": "npm run vendor && wrangler dev",
+    "deploy": "npm run vendor && wrangler deploy",
+    "cf-typegen": "wrangler types",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.2.1",
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "agents": "^0.24.0",
+    "hono": "^4.13.12",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20260930.2",
+    "pdfjs-dist": "^6.3.289",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.145.0"
+  }
+}

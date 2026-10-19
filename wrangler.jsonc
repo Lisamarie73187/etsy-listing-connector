@@ -1,0 +1,61 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "etsy-listing-connector",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-09-01",
+	"compatibility_flags": [
+		"nodejs_compat",
+		"global_fetch_strictly_public"
+	],
+	// Secrets (set with `npx wrangler secret put NAME`):
+	//   ETSY_KEYSTRING      - your Etsy app's keystring
+	//   ETSY_SHARED_SECRET  - your Etsy app's shared secret
+	//   APP_SECRET          - any random string, 32+ characters
+	"vars": {
+		// Your worker's address. Replace wildandwonder after the first deploy.
+		"PUBLIC_URL": "https://etsy-listing-connector.wildandwonder.workers.dev"
+	},
+	"migrations": [
+		{
+			"new_sqlite_classes": [
+				"EtsyMCP"
+			],
+			"tag": "v1"
+		}
+	],
+	"durable_objects": {
+		"bindings": [
+			{
+				"class_name": "EtsyMCP",
+				"name": "MCP_OBJECT"
+			}
+		]
+	},
+	"kv_namespaces": [
+		// Replace with the id printed by `npx wrangler kv namespace create OAUTH_KV`
+		{
+			"binding": "OAUTH_KV",
+			"id": "ee1f1e531b334bc8a1a9d245cdd52401"
+		}
+	],
+	"r2_buckets": [
+		// Create with `npx wrangler r2 bucket create etsy-listing-uploads`
+		{
+			"binding": "FILES",
+			"bucket_name": "etsy-listing-uploads"
+		},
+		{
+			"bucket_name": "etsy-listing-uploads",
+			"binding": "etsy_listing_uploads"
+		}
+	],
+	"assets": {
+		"directory": "./public"
+	},
+	"observability": {
+		"enabled": true
+	},
+	"dev": {
+		"port": 8788
+	}
+}

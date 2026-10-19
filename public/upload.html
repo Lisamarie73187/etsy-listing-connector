@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Upload listing files</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<section class="card" id="intro">
+	<h1>Add your listing files</h1>
+	<p class="muted" id="status">Checking your link…</p>
+</section>
+
+<div id="app" class="hidden">
+	<section class="card">
+		<div class="step"><span class="num">1</span><div>
+			<h2>Download files</h2>
+			<p class="muted">What buyers get. Up to <span id="maxFiles">5</span> files, 20MB each (PDF, PNG, JPG, SVG, ZIP…).</p>
+		</div></div>
+		<div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose download files">
+			<strong>Drop files here</strong> or click to choose
+			<input type="file" id="fileInput" multiple hidden>
+		</div>
+		<ul class="files" id="fileList"></ul>
+
+		<div id="designPick" class="hidden">
+			<label class="field" for="designSelect">Design used for the photos</label>
+			<div class="grid2">
+				<select id="designSelect"></select>
+				<div class="row" id="pageRow"><label for="pdfPage" class="muted">PDF page</label><input type="number" id="pdfPage" min="1" value="1" style="width:90px"></div>
+			</div>
+		</div>
+		<div id="previewPick" class="hidden">
+			<p class="muted" style="margin-top:12px">None of these files can be shown as a picture. Add a preview image of the design for the listing photos.</p>
+			<input type="file" id="previewInput" accept="image/*">
+		</div>
+	</section>
+
+	<section class="card hidden" id="mockSection">
+		<div class="step"><span class="num">2</span><div>
+			<h2>Listing photos</h2>
+			<p class="muted">Tick the photos to include. The first one is the cover. Use ↑ to reorder.</p>
+		</div></div>
+		<div class="grid2">
+			<div>
+				<label class="field" for="productName">Product name (on the "what's included" photo)</label>
+				<input type="text" id="productName" placeholder="e.g. Botanical Wall Art Set">
+			</div>
+			<div>
+				<label class="field" for="accent">Accent color</label>
+				<input type="color" id="accent" value="#c2562b" style="height:42px;width:80px;padding:2px">
+			</div>
+		</div>
+		<label class="field" for="included">What's included (one line each)</label>
+		<textarea id="included"></textarea>
+		<div class="row" style="margin-top:12px">
+			<button type="button" id="addPhotos">Add your own photos</button>
+			<span class="muted" id="photoMsg">JPG or PNG. Photos are cropped to fill Etsy's 4:3 frame.</span>
+			<input type="file" id="photoInput" accept="image/*" multiple hidden>
+		</div>
+		<div class="mockups" id="mockups"></div>
+	</section>
+
+	<section class="card hidden" id="finishSection">
+		<div class="step"><span class="num">3</span><div>
+			<h2>Notes for Claude <span class="muted">(optional)</span></h2>
+			<p class="muted">Sizes, who it's for, style keywords, price… Claude reads this when writing the listing.</p>
+		</div></div>
+		<textarea id="notes" placeholder="e.g. 5 printable sizes up to 24x36, boho neutral style, $6"></textarea>
+		<div class="progress hidden" id="progress"><div></div></div>
+		<p id="uploadMsg" class="muted"></p>
+		<div class="row"><button class="primary" id="uploadBtn">Upload</button></div>
+	</section>
+</div>
+
+<script type="module" src="/upload.js"></script>
+</body>
+</html>
