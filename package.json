@@ -7,7 +7,9 @@
     "dev": "npm run vendor && wrangler dev",
     "deploy": "npm run vendor && wrangler deploy",
     "cf-typegen": "wrangler types",
-    "type-check": "tsc --noEmit"
+    "type-check": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^1.5.0",
@@ -19,8 +21,13 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.13.2",
     "pdfjs-dist": "^6.3.289",
     "typescript": "^7.0.2",
+    "vitest": "^4.1.0",
     "wrangler": "^4.177.0"
+  },
+  "engines": {
+    "node": ">=22.19"
   }
 }

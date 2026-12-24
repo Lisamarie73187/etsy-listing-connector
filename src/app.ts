@@ -6,27 +6,11 @@ import {
 	type OAuthHelpers,
 } from "@cloudflare/workers-oauth-provider";
 import { Hono } from "hono";
-import {
-	ETSY_CONNECT_URL,
-	ETSY_SCOPES,
-	EtsyError,
-	exchangeCode,
-	saveTokens,
-	whoAmI,
-} from "./etsy";
-import {
-	getUpload,
-	MAX_FILE_BYTES,
-	MAX_FILES,
-	MAX_IMAGE_BYTES,
-	MAX_MOCKUPS,
-	putUpload,
-	safeName,
-	type StoredFile,
-	verifyUploadToken,
-} from "./uploads";
-
-export type Props = { userId: string; shopId: number; shopName: string };
+import { base64url } from "./encoding";
+import { EtsyError, saveTokens, whoAmI } from "./etsy";
+import { ETSY_CONNECT_URL, ETSY_SCOPES, exchangeCode } from "./etsy-oauth";
+import type { Props } from "./types";
+import { uploadApi } from "./upload-api";
 
 type Bindings = Env & { OAUTH_PROVIDER: OAuthHelpers };
 export const app = new Hono<{ Bindings: Bindings }>();
@@ -67,17 +51,11 @@ ${d.redirectIsLoopback ? "<p class=\"warn\"><strong>This sends access to an app 
 }
 
 async function s256(verifier: string) {
-	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
-	let s = "";
-	for (const b of new Uint8Array(digest)) s += String.fromCharCode(b);
-	return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+	return base64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
 }
 
 function randomVerifier() {
-	const bytes = crypto.getRandomValues(new Uint8Array(48));
-	let s = "";
-	for (const b of bytes) s += String.fromCharCode(b);
-	return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+	return base64url(crypto.getRandomValues(new Uint8Array(48)));
 }
 
 function handleAuthError(error: unknown) {
@@ -186,101 +164,4 @@ app.get("/callback", async (c) => {
 	}
 });
 
-// ---- Upload API used by /upload.html -------------------------------------------------
-
-async function uploadFor(c: { env: Bindings; req: { param: (k: string) => string } }) {
-	const id = await verifyUploadToken(c.env, c.req.param("token"));
-	if (!id) return { error: "This upload link is invalid or has expired. Ask Claude for a new one." };
-	const rec = await getUpload(c.env, id);
-	if (!rec) return { error: "Upload not found. Ask Claude for a new link." };
-	if (rec.status === "used") return { error: "These files were already used for a listing. Ask Claude for a new link." };
-	return { rec };
-}
-
-app.get("/api/upload/:token", async (c) => {
-	const r = await uploadFor(c);
-	if ("error" in r) return c.json({ error: r.error }, 400);
-	const { id, status, files, mockups } = r.rec;
-	return c.json({
-		id,
-		status,
-		limits: { maxFiles: MAX_FILES, maxFileBytes: MAX_FILE_BYTES, maxMockups: MAX_MOCKUPS },
-		files: files.map((f) => ({ name: f.name, size: f.size })),
-		mockups: mockups.length,
-	});
-});
-
-// Raw body PUTs so large files stream straight into R2.
-app.put("/api/upload/:token/:kind/:index", async (c) => {
-	const r = await uploadFor(c);
-	if ("error" in r) return c.json({ error: r.error }, 400);
-	const kind = c.req.param("kind");
-	const index = Number(c.req.param("index"));
-	const length = Number(c.req.header("content-length") ?? 0);
-	const type = c.req.header("content-type") ?? "application/octet-stream";
-
-	let key: string;
-	let limit: number;
-	if (kind === "file" && index >= 0 && index < MAX_FILES) {
-		const name = safeName(c.req.query("name") ?? `file-${index}`);
-		key = `uploads/${r.rec.id}/files/${index}-${name}`;
-		limit = MAX_FILE_BYTES;
-	} else if (kind === "mockup" && index >= 0 && index < MAX_MOCKUPS) {
-		key = `uploads/${r.rec.id}/mockups/${index}.jpg`;
-		limit = MAX_IMAGE_BYTES;
-	} else if (kind === "preview" && index === 0) {
-		key = `uploads/${r.rec.id}/preview.jpg`;
-		limit = MAX_IMAGE_BYTES;
-	} else {
-		return c.json({ error: "Unknown upload slot" }, 400);
-	}
-	if (!length || length > limit) {
-		return c.json({ error: `File is too large (limit ${Math.round(limit / 1024 / 1024)}MB)` }, 413);
-	}
-	if (!c.req.raw.body) return c.json({ error: "Empty body" }, 400);
-	await c.env.FILES.put(key, c.req.raw.body, { httpMetadata: { contentType: type } });
-	return c.json({ key });
-});
-
-app.post("/api/upload/:token/finish", async (c) => {
-	const r = await uploadFor(c);
-	if ("error" in r) return c.json({ error: r.error }, 400);
-	const body = await c.req.json<{
-		files: { key: string; name: string }[];
-		mockups: { key: string; label: string }[];
-		preview?: { key: string };
-		notes?: string;
-	}>();
-	const prefix = `uploads/${r.rec.id}/`;
-	const check = async (key: string): Promise<{ key: string; size: number; type: string } | null> => {
-		if (!key.startsWith(prefix)) return null;
-		const head = await c.env.FILES.head(key);
-		return head ? { key, size: head.size, type: head.httpMetadata?.contentType ?? "application/octet-stream" } : null;
-	};
-
-	const files: StoredFile[] = [];
-	for (const f of (body.files ?? []).slice(0, MAX_FILES)) {
-		const h = await check(f.key);
-		if (!h) return c.json({ error: `Missing file ${f.name}` }, 400);
-		files.push({ ...h, name: safeName(f.name) });
-	}
-	if (!files.length) return c.json({ error: "Add at least one file" }, 400);
-
-	const mockups = [];
-	for (const m of (body.mockups ?? []).slice(0, MAX_MOCKUPS)) {
-		const h = await check(m.key);
-		if (!h) return c.json({ error: `Missing mockup ${m.label}` }, 400);
-		mockups.push({ ...h, name: `${safeName(m.label)}.jpg`, label: String(m.label).slice(0, 80) });
-	}
-	const previewHead = body.preview ? await check(body.preview.key) : null;
-
-	await putUpload(c.env, {
-		...r.rec,
-		status: "ready",
-		files,
-		mockups,
-		preview: previewHead ? { ...previewHead, name: "preview.jpg" } : undefined,
-		notes: body.notes?.slice(0, 2000),
-	});
-	return c.json({ id: r.rec.id, ok: true });
-});
+app.route("/api/upload", uploadApi);

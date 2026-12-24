@@ -12,27 +12,23 @@
 	//   ETSY_SHARED_SECRET  - your Etsy app's shared secret
 	//   APP_SECRET          - any random string, 32+ characters
 	"vars": {
-		// Your worker's address. Replace wildandwonder after the first deploy.
+		// Your worker's address, with no trailing slash. Change this to deploy your own copy.
 		"PUBLIC_URL": "https://etsy-listing-connector.wildandwonder.workers.dev"
 	},
+	// Migrations are a history: add new entries, never edit old ones.
 	"migrations": [
-		{
-			"new_sqlite_classes": [
-				"EtsyMCP"
-			],
-			"tag": "v1"
-		}
+		{ "tag": "v1", "new_sqlite_classes": ["EtsyMCP"] },
+		{ "tag": "v2", "new_sqlite_classes": ["TokenStore", "UploadStore"] }
 	],
 	"durable_objects": {
 		"bindings": [
-			{
-				"class_name": "EtsyMCP",
-				"name": "MCP_OBJECT"
-			}
+			{ "name": "MCP_OBJECT", "class_name": "EtsyMCP" },
+			{ "name": "TOKENS", "class_name": "TokenStore" },
+			{ "name": "UPLOADS", "class_name": "UploadStore" }
 		]
 	},
 	"kv_namespaces": [
-		// Replace with the id printed by `npx wrangler kv namespace create OAUTH_KV`
+		// Use the id printed by `npx wrangler kv namespace create OAUTH_KV`
 		{
 			"binding": "OAUTH_KV",
 			"id": "ee1f1e531b334bc8a1a9d245cdd52401"
@@ -43,10 +39,6 @@
 		{
 			"binding": "FILES",
 			"bucket_name": "etsy-listing-uploads"
-		},
-		{
-			"bucket_name": "etsy-listing-uploads",
-			"binding": "etsy_listing_uploads"
 		}
 	],
 	"assets": {

@@ -1,81 +1,16 @@
 /**
- * Etsy Open API v3 client: OAuth token exchange/refresh and authenticated requests.
- *
- * Etsy tokens are stored in KV (key `etsy:tokens:<user_id>`) instead of in the MCP grant,
- * because Etsy access tokens last only an hour and rotate their refresh token on each use.
- * Keeping them in one place means every tool call sees the newest pair.
+ * Etsy Open API v3 client. Tokens live in the TokenStore Durable Object rather than in the
+ * MCP grant, because Etsy access tokens last an hour and rotate their refresh token.
  */
+import { EtsyError, type StoredTokens } from "./etsy-oauth";
+
+export { EtsyError };
 
 const API_BASE = "https://api.etsy.com/v3/application";
-const TOKEN_URL = "https://api.etsy.com/v3/public/oauth/token";
-export const ETSY_CONNECT_URL = "https://www.etsy.com/oauth/connect";
-export const ETSY_SCOPES = ["listings_r", "listings_w", "listings_d", "shops_r", "profile_r"];
-
-type TokenResponse = {
-	access_token: string;
-	refresh_token: string;
-	expires_in: number;
-	token_type: string;
-};
-
-export type StoredTokens = {
-	access_token: string;
-	refresh_token: string;
-	/** epoch ms */
-	expires_at: number;
-};
-
-export class EtsyError extends Error {
-	constructor(
-		public status: number,
-		message: string,
-	) {
-		super(message);
-	}
-}
 
 /** Header Etsy requires on every request: keystring and shared secret joined by a colon. */
 export function apiKey(env: Env): string {
 	return `${env.ETSY_KEYSTRING}:${env.ETSY_SHARED_SECRET}`;
-}
-
-function toStored(t: TokenResponse): StoredTokens {
-	return {
-		access_token: t.access_token,
-		refresh_token: t.refresh_token,
-		expires_at: Date.now() + t.expires_in * 1000,
-	};
-}
-
-async function tokenRequest(body: Record<string, string>): Promise<StoredTokens> {
-	const res = await fetch(TOKEN_URL, {
-		method: "POST",
-		headers: { "Content-Type": "application/x-www-form-urlencoded" },
-		body: new URLSearchParams(body),
-	});
-	const text = await res.text();
-	if (!res.ok) {
-		throw new EtsyError(res.status, `Etsy token request failed (${res.status}): ${text}`);
-	}
-	return toStored(JSON.parse(text) as TokenResponse);
-}
-
-export function exchangeCode(env: Env, code: string, verifier: string, redirectUri: string) {
-	return tokenRequest({
-		grant_type: "authorization_code",
-		client_id: env.ETSY_KEYSTRING,
-		redirect_uri: redirectUri,
-		code,
-		code_verifier: verifier,
-	});
-}
-
-function refreshTokens(env: Env, refreshToken: string) {
-	return tokenRequest({
-		grant_type: "refresh_token",
-		client_id: env.ETSY_KEYSTRING,
-		refresh_token: refreshToken,
-	});
 }
 
 /** Etsy access tokens are prefixed with the numeric user id: "12345678.abcdef…" */
@@ -83,10 +18,8 @@ export function userIdFromToken(accessToken: string): string {
 	return accessToken.split(".")[0];
 }
 
-export const tokenKey = (userId: string) => `etsy:tokens:${userId}`;
-
 export async function saveTokens(env: Env, userId: string, tokens: StoredTokens) {
-	await env.OAUTH_KV.put(tokenKey(userId), JSON.stringify(tokens));
+	await env.TOKENS.getByName(userId).save(tokens);
 }
 
 type RequestOptions = {
@@ -103,39 +36,13 @@ export class EtsyClient {
 		readonly userId: string,
 	) {}
 
-	private async loadTokens(): Promise<StoredTokens> {
-		const raw = await this.env.OAUTH_KV.get(tokenKey(this.userId));
-		if (!raw) {
-			throw new EtsyError(
-				401,
-				"No Etsy sign-in is stored. Disconnect and reconnect the Etsy connector in Claude's settings.",
-			);
-		}
-		return JSON.parse(raw) as StoredTokens;
+	private async accessToken(rejected?: string): Promise<string> {
+		const result = await this.env.TOKENS.getByName(this.userId).accessToken(this.userId, rejected);
+		if (!result.ok) throw new EtsyError(result.status, result.message);
+		return result.token;
 	}
 
-	private async accessToken(forceRefresh = false): Promise<string> {
-		const tokens = await this.loadTokens();
-		if (!forceRefresh && tokens.expires_at - 60_000 > Date.now()) return tokens.access_token;
-		let fresh: StoredTokens;
-		try {
-			fresh = await refreshTokens(this.env, tokens.refresh_token);
-		} catch (e) {
-			// Another request may have rotated the refresh token a moment ago; use theirs.
-			const latest = await this.loadTokens();
-			if (latest.refresh_token !== tokens.refresh_token && latest.expires_at > Date.now()) {
-				return latest.access_token;
-			}
-			throw new EtsyError(
-				401,
-				"Etsy sign-in expired (refresh tokens last 90 days). Reconnect the Etsy connector in Claude's settings.",
-			);
-		}
-		await saveTokens(this.env, this.userId, fresh);
-		return fresh.access_token;
-	}
-
-	async request<T = any>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
+	async request<T = unknown>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
 		const url = new URL(API_BASE + path);
 		for (const [k, v] of Object.entries(opts.query ?? {})) {
 			if (v !== undefined) url.searchParams.set(k, String(v));
@@ -154,14 +61,18 @@ export class EtsyClient {
 			body = opts.multipart;
 		}
 
+		let rejected: string | undefined;
 		for (let attempt = 0; attempt < 2; attempt++) {
-			const token = await this.accessToken(attempt > 0);
+			const token = await this.accessToken(rejected);
 			const res = await fetch(url, {
 				method,
 				headers: { ...headers, Authorization: `Bearer ${token}` },
 				body,
 			});
-			if (res.status === 401 && attempt === 0) continue;
+			if (res.status === 401 && attempt === 0) {
+				rejected = token;
+				continue;
+			}
 			if (res.status === 204) return undefined as T;
 			const text = await res.text();
 			if (!res.ok) {
@@ -179,7 +90,7 @@ export class EtsyClient {
 }
 
 /** Public, key-only request (no user token), e.g. the seller taxonomy. */
-export async function publicRequest<T = any>(env: Env, path: string): Promise<T> {
+export async function publicRequest<T = unknown>(env: Env, path: string): Promise<T> {
 	const res = await fetch(API_BASE + path, { headers: { "x-api-key": apiKey(env) } });
 	const text = await res.text();
 	if (!res.ok) throw new EtsyError(res.status, `Etsy GET ${path} failed (${res.status}): ${text}`);

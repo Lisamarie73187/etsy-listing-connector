@@ -9,6 +9,10 @@ A connector for Claude that turns your digital download files into **draft** Ets
 3. Tell Claude you're done. Claude looks at the design and writes the title, description and tags, picks a category, and shows you everything to approve.
 4. Once you approve, Claude creates the draft with the photos and files attached and gives you the Etsy editor link. You review it and click Publish on Etsy.
 
+![The upload page: choosing the download files and the design used for the photos](docs/upload-files.png)
+
+![Listing photos rendered in the browser from the design](docs/listing-photos.png)
+
 It only creates **drafts**, so nothing goes live and nothing is charged until you publish on Etsy (Etsy's normal $0.20 listing fee applies then).
 
 ## What it costs to run
@@ -19,7 +23,7 @@ Note: Cloudflare asks for a payment method before it turns on R2 storage, even o
 
 ## One-time setup (about 15 minutes)
 
-You need Node.js 20+ and a free Cloudflare account.
+You need Node.js 22.19+ and a free Cloudflare account.
 
 ```bash
 npm install
@@ -33,7 +37,7 @@ npx wrangler kv namespace create OAUTH_KV
 npx wrangler r2 bucket create etsy-listing-uploads
 ```
 
-Paste the KV `id` it prints into `wrangler.jsonc`, replacing `REPLACE_WITH_KV_ID`.
+Paste the KV `id` it prints into `wrangler.jsonc`, in place of the one under `kv_namespaces`.
 
 **2. Add your secrets**
 
@@ -75,9 +79,9 @@ In Claude, open Settings → Connectors, add a custom connector, and enter:
 https://etsy-listing-connector.yourname.workers.dev/mcp
 ```
 
-Click Connect. You'll see a confirmation page, then Etsy's sign-in. Approve access, and you're set.
+**Do this right after deploying** (see the note below). Click Connect. You'll see a confirmation page, then Etsy's sign-in. Approve access, and you're set.
 
-The first Etsy account that signs in becomes the only account allowed to use this connector.
+The first Etsy account that signs in becomes the only account allowed to use this connector. Until you sign in, anyone who has your worker's address could claim it.
 
 ## Tools Claude gets
 
@@ -88,7 +92,7 @@ The first Etsy account that signs in becomes the only account allowed to use thi
 | `search_categories` | Finds the Etsy category (taxonomy id) for the listing |
 | `get_shop` | Shop name, currency and sections |
 | `create_draft_listing` | Creates the draft, uploads the photos in order, attaches the download files |
-| `update_draft_listing` | Changes title, description, tags, category or section |
+| `update_draft_listing` | Changes title, description, tags, category or section of a draft |
 | `list_draft_listings` | Lists your drafts |
 | `delete_draft_listing` | Deletes a listing, but only if it's still a draft |
 
@@ -101,11 +105,47 @@ Price changes after creation are easiest in Etsy's editor.
 - **Local testing:** copy `.dev.vars.example` to `.dev.vars`, fill it in, and run `npm run dev`. Etsy needs an https callback, so real Etsy sign-in only works on the deployed worker.
 - **Logs:** `npx wrangler tail` shows live logs if something fails.
 
+## How it works
+
+```
+Claude ──MCP + OAuth──▶ Worker ──OAuth 2.0 + PKCE──▶ Etsy API
+                          │
+Browser (upload page) ────┤
+                          ├── R2: download files and photos
+                          ├── Durable Objects: Etsy tokens, upload records, MCP sessions
+                          └── KV: OAuth grants, category cache
+```
+
+## Design decisions
+
+- **Drafts only.** A model writes the listing, so a person reviews it before it goes live or costs anything. Updates and deletes check that the listing is a draft in your shop.
+- **Rules are enforced in code.** Claude is told Etsy's text rules, and `validateListingText` checks them again before anything is sent.
+- **Mockups render in the browser.** Canvas does the drawing, so the Worker needs no image library and stays small.
+- **Durable Objects for changing state.** Etsy replaces the refresh token every time it's used, and KV can serve a stale copy for a minute. One object per user refreshes tokens one request at a time. One object per upload stops two requests from creating two listings.
+- **No half-made listings.** If adding a photo or file fails, the new draft is deleted so a retry starts clean.
+- **Signed upload links.** The upload page accepts writes only with an HMAC-signed link that expires after 24 hours.
+
+## Development
+
+```bash
+npm run type-check
+npm test
+```
+
+Tests run inside the Workers runtime with local Durable Objects, KV and R2. Etsy is faked, so no account or keys are needed. CI runs both on every push to `main` and on pull requests.
+
 ## Files
 
 - `src/index.ts`: entry point, OAuth setup for Claude
-- `src/app.ts`: consent page, Etsy sign-in (OAuth 2.0 + PKCE) and the upload API
-- `src/mcp.ts`: the tools Claude uses
-- `src/etsy.ts`: Etsy API client with automatic token refresh
-- `src/uploads.ts`: signed upload links and upload records
-- `public/`: the upload page and mockup renderer
+- `src/app.ts`: consent page and Etsy sign-in
+- `src/upload-api.ts`: HTTP API for the upload page
+- `src/mcp.ts`: the MCP server
+- `src/tools.ts`: the tools Claude uses
+- `src/drafts.ts`: creating, updating and deleting draft listings
+- `src/listing.ts`: Etsy text rules and category search
+- `src/etsy.ts`, `src/etsy-oauth.ts`: Etsy API client and token requests
+- `src/token-store.ts`, `src/upload-store.ts`: Durable Objects
+- `src/uploads.ts`: signed upload links and limits
+- `public/upload.js`: upload page
+- `public/mockups.js`: listing photo renderers
+- `test/`: tests
