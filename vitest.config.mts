@@ -5,6 +5,8 @@ export default defineConfig({
 	// Some dependencies ship source maps without sources; hide that noise.
 	server: { sourcemapIgnoreList: () => true },
 	logLevel: "error",
+	// The first test in a file also starts the Worker, which can pass 5s on a CI machine.
+	test: { testTimeout: 30_000 },
 	plugins: [
 		cloudflareTest({
 			wrangler: { configPath: "./wrangler.jsonc" },
